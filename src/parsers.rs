@@ -1,5 +1,4 @@
 use crate::registry::Tool;
-use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub struct Bind {
@@ -45,7 +44,7 @@ fn parse_hypr(raw: &str) -> Vec<Bind> {
         }
         if t.is_empty() { desc = None; continue; }
         if !(t.starts_with("bind") && t.contains('=')) { continue; }
-        let body = t.splitn(2, '=').nth(1).unwrap_or("").trim();
+        let body = t.split_once('=').map_or("", |(_, v)| v).trim();
         let parts: Vec<&str> = body.splitn(4, ',').map(|s| s.trim()).collect();
         if parts.len() < 3 { continue; }
         let mods = parts[0].replace("$mainMod", "Super").replace(' ', "+");
@@ -197,7 +196,7 @@ fn parse_nvim(raw: &str) -> Vec<Bind> {
         let (rhs, _after_rhs) = take_arg(after_lhs);
         if lhs.is_empty() { continue; }
         let m = mode.trim_matches(|c: char| c == '"' || c == '{' || c == '}' || c == '\'' || c.is_whitespace())
-            .replace('"', "").replace(' ', "");
+            .replace(['"', ' '], "");
         let m_short = m.replace(',', "/");
         let action = rhs.trim_matches('"').trim().to_string();
         let key = lhs.trim_matches('"').to_string();
@@ -287,5 +286,3 @@ fn parse_static(tool: &Tool) -> Vec<Bind> {
         }).collect())
         .unwrap_or_default()
 }
-
-pub fn config_path(tool: &Tool) -> &Path { Box::leak(tool.expanded_path().into_boxed_path()) }

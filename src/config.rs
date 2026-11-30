@@ -82,7 +82,3 @@ pub fn load(path: &str) -> Config {
     }
     cfg
 }
-
-pub fn lookup<'a>(cfg: &'a Config, action: &str) -> Option<&'a str> {
-    cfg.keybinds.get(action).map(|s| s.as_str())
-}
