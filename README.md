@@ -1,5 +1,7 @@
 # khelp
 
+[![CI](https://github.com/Lucasldab/khelp/actions/workflows/ci.yml/badge.svg)](https://github.com/Lucasldab/khelp/actions/workflows/ci.yml)
+
 A keybind cheatsheet for the terminal. khelp reads your tools' config files and
 lists the keybinds they define, so the cheatsheet stays in sync with your setup
 instead of going out of date like a hand-written one.
