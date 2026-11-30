@@ -4,11 +4,13 @@ mod registry;
 mod ui;
 
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
+    },
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend};
 use std::{io, process::Command, time::Duration};
 use ui::{App, Pane};
 
@@ -19,14 +21,20 @@ fn xdg_config_dir() -> String {
 }
 
 fn registry_path() -> String {
-    if let Ok(p) = std::env::var("KHELP_REGISTRY") { return p; }
+    if let Ok(p) = std::env::var("KHELP_REGISTRY") {
+        return p;
+    }
     let cfg = format!("{}/registry.toml", xdg_config_dir());
-    if std::path::Path::new(&cfg).exists() { return cfg; }
+    if std::path::Path::new(&cfg).exists() {
+        return cfg;
+    }
     "registry.toml".into()
 }
 
 fn config_path() -> String {
-    if let Ok(p) = std::env::var("KHELP_CONFIG") { return p; }
+    if let Ok(p) = std::env::var("KHELP_CONFIG") {
+        return p;
+    }
     format!("{}/config.toml", xdg_config_dir())
 }
 
@@ -44,18 +52,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let res = run(&mut term, &mut app);
 
     disable_raw_mode()?;
-    execute!(term.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    execute!(
+        term.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
     term.show_cursor()?;
     res
 }
 
-fn run<B: ratatui::backend::Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+fn run<B: ratatui::backend::Backend>(
+    term: &mut Terminal<B>,
+    app: &mut App,
+) -> Result<(), Box<dyn std::error::Error>> {
     while !app.quit {
         term.draw(|f| ui::draw(f, app))?;
-        if !event::poll(Duration::from_millis(200))? { continue; }
+        if !event::poll(Duration::from_millis(200))? {
+            continue;
+        }
         if let Event::Key(k) = event::read()? {
-            if k.kind != event::KeyEventKind::Press { continue; }
-            if app.filter_mode { handle_filter(app, k.code); continue; }
+            if k.kind != event::KeyEventKind::Press {
+                continue;
+            }
+            if app.filter_mode {
+                handle_filter(app, k.code);
+                continue;
+            }
             handle_normal(app, k);
         }
     }
@@ -64,10 +86,19 @@ fn run<B: ratatui::backend::Backend>(term: &mut Terminal<B>, app: &mut App) -> R
 
 fn handle_filter(app: &mut App, code: KeyCode) {
     match code {
-        KeyCode::Esc => { app.filter.clear(); app.filter_mode = false; }
-        KeyCode::Enter => { app.filter_mode = false; }
-        KeyCode::Backspace => { app.filter.pop(); }
-        KeyCode::Char(c) => { app.filter.push(c); }
+        KeyCode::Esc => {
+            app.filter.clear();
+            app.filter_mode = false;
+        }
+        KeyCode::Enter => {
+            app.filter_mode = false;
+        }
+        KeyCode::Backspace => {
+            app.filter.pop();
+        }
+        KeyCode::Char(c) => {
+            app.filter.push(c);
+        }
         _ => {}
     }
     app.bind_state.select(Some(0));
@@ -96,7 +127,9 @@ fn key_event_str(k: &KeyEvent) -> String {
 
 fn handle_normal(app: &mut App, k: KeyEvent) {
     let pressed = key_event_str(&k);
-    if pressed.is_empty() { return; }
+    if pressed.is_empty() {
+        return;
+    }
 
     if let Some(prev) = app.pending.take() {
         let chord = format!("{prev}{pressed}");
@@ -107,9 +140,13 @@ fn handle_normal(app: &mut App, k: KeyEvent) {
     }
 
     if let KeyCode::Char(c) = k.code {
-        let chord_starts: Vec<String> = app.config.keybinds.values()
+        let chord_starts: Vec<String> = app
+            .config
+            .keybinds
+            .values()
             .filter(|v| v.len() > 1 && v.starts_with(c) && !v.contains('-'))
-            .cloned().collect();
+            .cloned()
+            .collect();
         if !chord_starts.is_empty() && match_action(app, &pressed).is_none() {
             app.pending = Some(c);
             return;
@@ -124,7 +161,9 @@ fn handle_normal(app: &mut App, k: KeyEvent) {
 }
 
 fn match_action(app: &App, key: &str) -> Option<String> {
-    app.config.keybinds.iter()
+    app.config
+        .keybinds
+        .iter()
         .find(|(_, v)| v.as_str() == key)
         .map(|(k, _)| k.clone())
 }
@@ -134,16 +173,25 @@ fn dispatch(app: &mut App, action: &str) {
         "quit" | "quit_alt" => app.quit = true,
         "focus_tools" => app.focus = Pane::Tools,
         "focus_binds" => app.focus = Pane::Binds,
-        "focus_toggle" => app.focus = if app.focus == Pane::Tools { Pane::Binds } else { Pane::Tools },
+        "focus_toggle" => {
+            app.focus = if app.focus == Pane::Tools {
+                Pane::Binds
+            } else {
+                Pane::Tools
+            }
+        }
         "down" => move_sel(app, 1),
-        "up"   => move_sel(app, -1),
+        "up" => move_sel(app, -1),
         "first" => select_first(app),
-        "last"  => select_last(app),
-        "search" => { app.filter_mode = true; app.filter.clear(); }
-        "yank_key"    => yank_key(app),
+        "last" => select_last(app),
+        "search" => {
+            app.filter_mode = true;
+            app.filter.clear();
+        }
+        "yank_key" => yank_key(app),
         "yank_action" => yank_action(app),
         "open_config" => open_config(app),
-        "reload"      => reload(app),
+        "reload" => reload(app),
         _ => {}
     }
 }
@@ -159,7 +207,9 @@ fn move_sel(app: &mut App, delta: i32) {
         }
         Pane::Binds => {
             let len = app.filtered_binds().len();
-            if len == 0 { return; }
+            if len == 0 {
+                return;
+            }
             let cur = app.bind_state.selected().unwrap_or(0) as i32;
             let new = ((cur + delta).rem_euclid(len as i32)) as usize;
             app.bind_state.select(Some(new));
@@ -176,7 +226,9 @@ fn select_first(app: &mut App) {
 
 fn select_last(app: &mut App) {
     match app.focus {
-        Pane::Tools => app.tool_state.select(Some(app.tools.len().saturating_sub(1))),
+        Pane::Tools => app
+            .tool_state
+            .select(Some(app.tools.len().saturating_sub(1))),
         Pane::Binds => {
             let n = app.filtered_binds().len().saturating_sub(1);
             app.bind_state.select(Some(n));
