@@ -140,14 +140,12 @@ fn handle_normal(app: &mut App, k: KeyEvent) {
     }
 
     if let KeyCode::Char(c) = k.code {
-        let chord_starts: Vec<String> = app
+        let starts_chord = app
             .config
             .keybinds
             .values()
-            .filter(|v| v.len() > 1 && v.starts_with(c) && !v.contains('-'))
-            .cloned()
-            .collect();
-        if !chord_starts.is_empty() && match_action(app, &pressed).is_none() {
+            .any(|v| v.len() > 1 && v.starts_with(c) && !v.contains('-'));
+        if starts_chord && match_action(app, &pressed).is_none() {
             app.pending = Some(c);
             return;
         }

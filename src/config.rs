@@ -93,8 +93,7 @@ pub fn load(path: &str) -> Config {
         .ok()
         .and_then(|s| toml::from_str(&s).ok())
         .unwrap_or_default();
-    let defaults = defaults();
-    for (k, v) in defaults {
+    for (k, v) in defaults() {
         cfg.keybinds.entry(k).or_insert(v);
     }
     cfg
