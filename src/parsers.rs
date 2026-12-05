@@ -35,7 +35,7 @@ fn parse_hypr(raw: &str) -> Vec<Bind> {
     for line in raw.lines() {
         let t = line.trim();
         if t.starts_with("###") {
-            let cleaned: String = t.trim_matches('#').trim().to_string();
+            let cleaned = t.trim_matches('#').trim();
             if !cleaned.is_empty() {
                 section = cleaned.to_lowercase();
             }
@@ -234,11 +234,7 @@ fn parse_mpv(raw: &str) -> Vec<Bind> {
         if t.is_empty() || t.starts_with('#') {
             continue;
         }
-        let (head, _) = match t.find('#') {
-            Some(i) => t.split_at(i),
-            None => (t, ""),
-        };
-        let head = head.trim();
+        let head = t.split('#').next().unwrap_or_default().trim();
         let mut parts = head.splitn(2, char::is_whitespace);
         let key = match parts.next() {
             Some(k) if !k.is_empty() => k.to_string(),
@@ -264,11 +260,10 @@ fn parse_nvim(raw: &str) -> Vec<Bind> {
         if !t.starts_with("vim.keymap.set") {
             continue;
         }
-        let open = match t.find('(') {
-            Some(i) => i + 1,
-            None => continue,
+        let Some(open) = t.find('(') else {
+            continue;
         };
-        let rest = &t[open..];
+        let rest = &t[open + 1..];
         let (mode, after_mode) = take_arg(rest);
         let (lhs, after_lhs) = take_arg(after_mode);
         let (rhs, _after_rhs) = take_arg(after_lhs);
@@ -344,9 +339,8 @@ fn take_arg(s: &str) -> (String, &str) {
 }
 
 fn parse_yazi(raw: &str) -> Vec<Bind> {
-    let parsed: toml::Value = match toml::from_str(raw) {
-        Ok(v) => v,
-        Err(_) => return vec![],
+    let Ok(parsed) = toml::from_str::<toml::Value>(raw) else {
+        return vec![];
     };
     let mut out = vec![];
     // Collect arrays-of-tables under common sections: mgr.{,prepend_,append_}keymap
@@ -400,20 +394,13 @@ fn parse_yazi(raw: &str) -> Vec<Bind> {
 fn parse_static(tool: &Tool) -> Vec<Bind> {
     let section = tool.section.clone().unwrap_or_else(|| "binds".into());
     tool.static_binds
-        .as_ref()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| {
-                    if r.len() < 2 {
-                        return None;
-                    }
-                    Some(Bind {
-                        section: section.clone(),
-                        key: r[0].clone(),
-                        action: r[1].clone(),
-                    })
-                })
-                .collect()
+        .iter()
+        .flatten()
+        .filter(|r| r.len() >= 2)
+        .map(|r| Bind {
+            section: section.clone(),
+            key: r[0].clone(),
+            action: r[1].clone(),
         })
-        .unwrap_or_default()
+        .collect()
 }
