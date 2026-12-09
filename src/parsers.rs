@@ -19,6 +19,11 @@ pub fn parse(tool: &Tool) -> Vec<Bind> {
         "mpv_input" => parse_mpv(&raw),
         "nvim_lua" => parse_nvim(&raw),
         "yazi_toml" => parse_yazi(&raw),
+        "hyprctl" => {
+            let mut out = parse_hyprctl(&hyprctl_binds(), &tool_section(tool));
+            out.extend(parse_static(tool));
+            out
+        }
         "static" => parse_static(tool),
         _ => vec![],
     }
@@ -403,4 +408,106 @@ fn parse_static(tool: &Tool) -> Vec<Bind> {
             action: r[1].clone(),
         })
         .collect()
+}
+
+fn tool_section(tool: &Tool) -> String {
+    tool.section.clone().unwrap_or_else(|| "binds".into())
+}
+
+/// Live binds from the running Hyprland. Empty outside a Hyprland session.
+fn hyprctl_binds() -> String {
+    std::process::Command::new("hyprctl")
+        .args(["binds", "-j"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Only binds that carry a `description` are listed: the description is the
+/// opt-in, so families like the workspace keys can stay a single static row.
+fn parse_hyprctl(json: &str, section: &str) -> Vec<Bind> {
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        modmask: u32,
+        key: String,
+        #[serde(default)]
+        submap: String,
+        #[serde(default)]
+        description: String,
+    }
+    let Ok(raw) = serde_json::from_str::<Vec<Raw>>(json) else {
+        return vec![];
+    };
+    raw.into_iter()
+        .filter(|b| !b.description.is_empty())
+        .map(|b| Bind {
+            section: if b.submap.is_empty() {
+                section.to_string()
+            } else {
+                format!("{section} ({})", b.submap)
+            },
+            key: hypr_chord(b.modmask, &b.key),
+            action: b.description,
+        })
+        .collect()
+}
+
+fn hypr_chord(modmask: u32, key: &str) -> String {
+    const MODS: [(u32, &str); 4] = [(64, "SUPER"), (4, "CTRL"), (8, "ALT"), (1, "SHIFT")];
+    let key = match key {
+        "slash" => "/",
+        "mouse:272" => "LMB",
+        "mouse:273" => "RMB",
+        "mouse_down" => "scroll down",
+        "mouse_up" => "scroll up",
+        k => k,
+    };
+    MODS.iter()
+        .filter(|(bit, _)| modmask & bit != 0)
+        .map(|(_, name)| *name)
+        .chain([key])
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hyprctl_keeps_described_binds_only() {
+        let json = r#"[
+            {"modmask":64,"key":"B","submap":"","description":"browser"},
+            {"modmask":65,"key":"B","submap":"","description":"private"},
+            {"modmask":64,"key":"H","submap":"","description":""},
+            {"modmask":0,"key":"Print","submap":"resize","description":"shot"}
+        ]"#;
+        let b = parse_hyprctl(json, "core");
+        let rows: Vec<_> = b
+            .iter()
+            .map(|b| (b.section.as_str(), b.key.as_str(), b.action.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("core", "SUPER + B", "browser"),
+                ("core", "SUPER + SHIFT + B", "private"),
+                ("core (resize)", "Print", "shot"),
+            ]
+        );
+    }
+
+    #[test]
+    fn hyprctl_garbage_is_empty() {
+        assert!(parse_hyprctl("", "core").is_empty());
+        assert!(parse_hyprctl("not json", "core").is_empty());
+    }
+
+    #[test]
+    fn chord_names() {
+        assert_eq!(hypr_chord(64 | 4 | 1, "slash"), "SUPER + CTRL + SHIFT + /");
+        assert_eq!(hypr_chord(64, "mouse:272"), "SUPER + LMB");
+    }
 }

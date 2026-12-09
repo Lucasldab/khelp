@@ -8,6 +8,7 @@
 #   "mpv_input"     — key cmd ...  (mpv input.conf)
 #   "nvim_lua"      — vim.keymap.set("mode", "lhs", "rhs") in Lua source
 #   "yazi_toml"     — [[mgr.{,prepend_,append_}keymap]] on/run/desc
+#   "hyprctl"       — live binds that have a description, then static_binds
 #   "static"        — read static_binds inline
 #
 # Each tool lists its config path (for `gd` jump-to-config).

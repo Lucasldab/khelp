@@ -61,6 +61,7 @@ whose file is missing or unreadable shows no binds.
 | `aerc` | aerc `binds.conf` sections |
 | `ncmpcpp` | ncmpcpp `bindings` (`def_key`) |
 | `imv_ini` | the `[binds]` section of an imv config |
+| `hyprctl` | the running Hyprland (`hyprctl binds -j`): every bind with a `description`, then any `static_binds` |
 | `static` | the `static_binds` list in the registry entry itself |
 
 `static` covers tools whose config is not parseable, or that use built-in keys,
