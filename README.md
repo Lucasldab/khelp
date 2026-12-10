@@ -57,12 +57,19 @@ whose file is missing or unreadable shows no binds.
 | `kitty` | `map <key> <action>` lines |
 | `nvim_lua` | `vim.keymap.set(mode, lhs, rhs)` calls in Lua |
 | `yazi_toml` | yazi `keymap.toml` (`on`, `run`, `desc`) |
-| `mpv_input` | mpv `input.conf` |
+| `mpv_input` | mpv `input.conf`; a trailing `# description` replaces the command, `ignore` lines are skipped |
 | `aerc` | aerc `binds.conf` sections |
 | `ncmpcpp` | ncmpcpp `bindings` (`def_key`) |
 | `imv_ini` | the `[binds]` section of an imv config |
 | `hyprctl` | the running Hyprland (`hyprctl binds -j`): every bind with a `description`, then any `static_binds` |
+| `tmux_conf` | `tmux.conf` binds that carry a note (`bind -N "note" ...`) |
+| `qute_py` | qutebrowser `config.bind(...)` lines that end in a `# description` |
+| `zsh` | aliases, functions and bindkeys that end in a `# description` |
+| `usage_comment` | a script's header usage block: `#   name -x   what it does` |
 | `static` | the `static_binds` list in the registry entry itself |
+
+Any entry can also carry `static_binds`: they are listed after what the parser found,
+for built-in keys and notes the file cannot hold.
 
 `static` covers tools whose config is not parseable, or that use built-in keys,
 including a Hyprland setup configured in Lua.

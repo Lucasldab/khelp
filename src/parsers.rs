@@ -10,23 +10,30 @@ pub struct Bind {
 pub fn parse(tool: &Tool) -> Vec<Bind> {
     let path = tool.expanded_path();
     let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    match tool.parser.as_str() {
+    let section = tool_section(tool);
+    let mut out = match tool.parser.as_str() {
         "hypr_bind" => parse_hypr(&raw),
         "ncmpcpp" => parse_ncmpcpp(&raw),
         "imv_ini" => parse_ini(&raw, "binds"),
         "aerc" => parse_aerc(&raw),
         "kitty" => parse_kitty(&raw),
-        "mpv_input" => parse_mpv(&raw),
+        "mpv_input" => parse_mpv(&raw, &section),
         "nvim_lua" => parse_nvim(&raw),
         "yazi_toml" => parse_yazi(&raw),
-        "hyprctl" => {
-            let mut out = parse_hyprctl(&hyprctl_binds(), &tool_section(tool));
-            out.extend(parse_static(tool));
-            out
+        "hyprctl" => parse_hyprctl(&hyprctl_binds(), &section),
+        "tmux_conf" => parse_tmux(&raw, &section),
+        "qute_py" => parse_qute(&raw, &section),
+        "zsh" => parse_zsh(&raw, &section),
+        "usage_comment" => {
+            let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+            parse_usage_comment(&raw, name, &section)
         }
-        "static" => parse_static(tool),
         _ => vec![],
-    }
+    };
+    // Every parser can be topped up by hand: static_binds cover what the file
+    // cannot say (built-in keys, notes), and are the whole list for `static`.
+    out.extend(parse_static(tool));
+    out
 }
 
 fn strip(s: &str) -> String {
@@ -232,30 +239,40 @@ fn parse_kitty(raw: &str) -> Vec<Bind> {
         .collect()
 }
 
-fn parse_mpv(raw: &str) -> Vec<Bind> {
+fn parse_mpv(raw: &str, section: &str) -> Vec<Bind> {
     let mut out = vec![];
     for line in raw.lines() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
             continue;
         }
-        let head = t.split('#').next().unwrap_or_default().trim();
+        let (head, comment) = split_comment(t);
         let mut parts = head.splitn(2, char::is_whitespace);
         let key = match parts.next() {
-            Some(k) if !k.is_empty() => k.to_string(),
+            Some(k) if !k.is_empty() => mpv_key(k),
             _ => continue,
         };
-        let action = parts.next().unwrap_or("").trim().to_string();
-        if action.is_empty() {
+        let action = parts.next().unwrap_or("").trim();
+        if action.is_empty() || action == "ignore" {
             continue;
         }
         out.push(Bind {
-            section: "binds".into(),
+            section: section.to_string(),
             key,
-            action,
+            action: comment.unwrap_or(action).to_string(),
         });
     }
     out
+}
+
+/// `g-g` and `]-c` are key sequences; show them as typed (`gg`, `]c`).
+fn mpv_key(k: &str) -> String {
+    let parts: Vec<&str> = k.split('-').collect();
+    if parts.len() > 1 && parts.iter().all(|p| p.chars().count() == 1) {
+        parts.concat()
+    } else {
+        k.to_string()
+    }
 }
 
 fn parse_nvim(raw: &str) -> Vec<Bind> {
@@ -397,7 +414,7 @@ fn parse_yazi(raw: &str) -> Vec<Bind> {
 }
 
 fn parse_static(tool: &Tool) -> Vec<Bind> {
-    let section = tool.section.clone().unwrap_or_else(|| "binds".into());
+    let section = tool_section(tool);
     tool.static_binds
         .iter()
         .flatten()
@@ -472,6 +489,234 @@ fn hypr_chord(modmask: u32, key: &str) -> String {
         .join(" + ")
 }
 
+/// Code and trailing `# comment` of a shell/python/conf line. A `#` inside
+/// quotes, or glued to the previous word (`#{pane_id}`), is not a comment.
+fn split_comment(line: &str) -> (&str, Option<&str>) {
+    let mut quote: Option<char> = None;
+    let mut prev = ' ';
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some(q) if c == q && prev != '\\' => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '#' && prev.is_whitespace() => {
+                let comment = line[i + 1..].trim();
+                let comment = (!comment.is_empty()).then_some(comment);
+                return (line[..i].trim_end(), comment);
+            }
+            None => {}
+        }
+        prev = c;
+    }
+    (line.trim_end(), None)
+}
+
+/// Shell-style words: quotes group and are removed, backslash escapes.
+fn shell_words(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut started = false;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') if c == '\\' => cur.extend(chars.next()),
+            Some(_) => cur.push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                started = true;
+            }
+            None if c == '\\' => {
+                cur.extend(chars.next());
+                started = true;
+            }
+            None if c.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            None => {
+                cur.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(cur);
+    }
+    out
+}
+
+/// `bind -N "note" key ...`: the note is tmux's own description (it also
+/// shows in `prefix ?`), so only noted binds are listed.
+fn parse_tmux(raw: &str, section: &str) -> Vec<Bind> {
+    let mut out = vec![];
+    for line in raw.lines() {
+        let t = line.trim();
+        if !(t.starts_with("bind ") || t.starts_with("bind-key ")) {
+            continue;
+        }
+        let words = shell_words(t);
+        let mut note = None;
+        let mut table = "prefix".to_string();
+        let mut i = 1;
+        while i < words.len() && words[i].starts_with('-') && words[i].len() > 1 {
+            match words[i].as_str() {
+                "-N" => {
+                    note = words.get(i + 1).cloned();
+                    i += 1;
+                }
+                "-T" => {
+                    table = words.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                "-n" => table = "root".into(),
+                _ => {}
+            }
+            i += 1;
+        }
+        let (Some(note), Some(key)) = (note, words.get(i)) else {
+            continue;
+        };
+        let key = match key.as_str() {
+            "MouseDragEnd1Pane" => "mouse drag",
+            "DoubleClick1Pane" => "double-click",
+            "TripleClick1Pane" => "triple-click",
+            k => k,
+        };
+        let key = match table.as_str() {
+            "prefix" => format!("prefix + {key}"),
+            "root" => key.to_string(),
+            t if t.starts_with("copy-mode") => format!("{key} (copy mode)"),
+            t => format!("{key} ({t})"),
+        };
+        out.push(Bind {
+            section: section.to_string(),
+            key,
+            action: note,
+        });
+    }
+    out
+}
+
+/// `config.bind("key", "command"[, mode="insert"])  # description`
+fn parse_qute(raw: &str, section: &str) -> Vec<Bind> {
+    let mut out = vec![];
+    for line in raw.lines() {
+        let t = line.trim();
+        let Some(args) = t.strip_prefix("config.bind(") else {
+            continue;
+        };
+        let (code, Some(desc)) = split_comment(args) else {
+            continue;
+        };
+        // The string literals, in order: key, command, then mode= if given.
+        let lits = string_literals(code);
+        let Some(key) = lits.first() else {
+            continue;
+        };
+        let mode = code.contains("mode=").then(|| lits.last()).flatten();
+        let key = match mode {
+            Some(m) if m != "normal" => format!("{key} ({m})"),
+            _ => key.clone(),
+        };
+        out.push(Bind {
+            section: section.to_string(),
+            key,
+            action: desc.to_string(),
+        });
+    }
+    out
+}
+
+/// Contents of each quoted string in a line of Python, in order.
+fn string_literals(code: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' && c != '\'' {
+            continue;
+        }
+        let mut lit = String::new();
+        while let Some(d) = chars.next() {
+            match d {
+                '\\' => lit.extend(chars.next()),
+                d if d == c => break,
+                d => lit.push(d),
+            }
+        }
+        out.push(lit);
+    }
+    out
+}
+
+/// Aliases, functions and bindkeys that end in a `# comment`. For a bindkey
+/// the comment names the key (`^[[1;5C` means nothing to a reader) and the
+/// widget is the action.
+fn parse_zsh(raw: &str, section: &str) -> Vec<Bind> {
+    let mut out = vec![];
+    for line in raw.lines() {
+        let (code, Some(comment)) = split_comment(line.trim()) else {
+            continue;
+        };
+        let bind = if let Some(rest) = code.strip_prefix("alias ") {
+            let Some((name, _)) = rest.split_once('=') else {
+                continue;
+            };
+            (name.trim().to_string(), comment.to_string())
+        } else if let Some(rest) = code.strip_prefix("bindkey ") {
+            let words = shell_words(rest);
+            let Some(widget) = words.last().filter(|_| words.len() >= 2) else {
+                continue;
+            };
+            (comment.to_string(), widget.clone())
+        } else if let Some(name) = code
+            .strip_suffix('{')
+            .map(str::trim_end)
+            .and_then(|c| c.strip_suffix("()"))
+            .map(|n| n.trim_start_matches("function ").trim())
+            .filter(|n| !n.is_empty() && !n.contains(char::is_whitespace))
+        {
+            (name.to_string(), comment.to_string())
+        } else {
+            continue;
+        };
+        out.push(Bind {
+            section: section.to_string(),
+            key: bind.0,
+            action: bind.1,
+        });
+    }
+    out
+}
+
+/// The usage block in a script's header comment: `#   name -x   what it does`.
+/// Only lines whose first word is the script's own name count, two or more
+/// spaces separate the invocation from its description.
+fn parse_usage_comment(raw: &str, name: &str, section: &str) -> Vec<Bind> {
+    let mut out = vec![];
+    for line in raw.lines().skip_while(|l| l.starts_with("#!")) {
+        let Some(body) = line.strip_prefix('#') else {
+            break;
+        };
+        let body = body.trim();
+        if body.split_whitespace().next() != Some(name) {
+            continue;
+        }
+        let Some(gap) = body.find("  ") else {
+            continue;
+        };
+        out.push(Bind {
+            section: section.to_string(),
+            key: body[..gap].trim().to_string(),
+            action: body[gap..].trim().to_string(),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,5 +754,93 @@ mod tests {
     fn chord_names() {
         assert_eq!(hypr_chord(64 | 4 | 1, "slash"), "SUPER + CTRL + SHIFT + /");
         assert_eq!(hypr_chord(64, "mouse:272"), "SUPER + LMB");
+    }
+
+    fn rows(b: &[Bind]) -> Vec<(&str, &str)> {
+        b.iter()
+            .map(|b| (b.key.as_str(), b.action.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn tmux_noted_binds() {
+        let conf = r#"
+bind -N "split right" "'" split-window -h
+bind - split-window -v
+bind -r -N "next window" p next-window
+bind -T copy-mode-vi -N "copy to clipboard" y send-keys -X copy
+bind-key -n -N "pick a word" DoubleClick1Pane select-pane
+"#;
+        assert_eq!(
+            rows(&parse_tmux(conf, "core")),
+            [
+                ("prefix + '", "split right"),
+                ("prefix + p", "next window"),
+                ("y (copy mode)", "copy to clipboard"),
+                ("double-click", "pick a word"),
+            ]
+        );
+    }
+
+    #[test]
+    fn qute_commented_binds() {
+        let py = r#"
+config.bind(";m", "hint videos userscript qute-mpv")  # hint a video, queue it
+config.bind(",x", "spawn foo")
+config.bind("<Ctrl-Shift-p>", "spawn --userscript qute-rbw", mode="insert")  # fill login
+config.bind(",d", "config-cycle -u *://{url:host}/* x ;; reload")  # dark mode off here
+"#;
+        assert_eq!(
+            rows(&parse_qute(py, "own")),
+            [
+                (";m", "hint a video, queue it"),
+                ("<Ctrl-Shift-p> (insert)", "fill login"),
+                (",d", "dark mode off here"),
+            ]
+        );
+    }
+
+    #[test]
+    fn zsh_commented_lines() {
+        let rc = r#"
+alias ls='eza --group-directories-first'  # eza
+alias c='clear'
+alias x="echo '#not a comment'"
+bindkey "^[[1;5C" forward-word       # Ctrl + Right
+sp() {  # cd into a project
+bwlock() {
+function spc() {  # new project
+"#;
+        assert_eq!(
+            rows(&parse_zsh(rc, "core")),
+            [
+                ("ls", "eza"),
+                ("Ctrl + Right", "forward-word"),
+                ("sp", "cd into a project"),
+                ("spc", "new project"),
+            ]
+        );
+    }
+
+    #[test]
+    fn usage_header_only() {
+        let sh = "#!/bin/sh\n# note -- a tool\n#\n#   note            today's note\n#   note -p [file]  live preview\n#   other thing     no\nset -e\n#   note -z  after the header\n";
+        assert_eq!(
+            rows(&parse_usage_comment(sh, "note", "core")),
+            [("note", "today's note"), ("note -p [file]", "live preview")]
+        );
+    }
+
+    #[test]
+    fn mpv_comments_and_sequences() {
+        let conf = "# header\nh seek -5  # back 5 s\ng-g seek 0 absolute\nd ignore\n]-c add chapter 1  # next chapter\n";
+        assert_eq!(
+            rows(&parse_mpv(conf, "binds")),
+            [
+                ("h", "back 5 s"),
+                ("gg", "seek 0 absolute"),
+                ("]c", "next chapter")
+            ]
+        );
     }
 }

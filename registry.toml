@@ -9,7 +9,12 @@
 #   "nvim_lua"      — vim.keymap.set("mode", "lhs", "rhs") in Lua source
 #   "yazi_toml"     — [[mgr.{,prepend_,append_}keymap]] on/run/desc
 #   "hyprctl"       — live binds that have a description, then static_binds
+#   "tmux_conf"     — tmux.conf binds with -N "note"
+#   "qute_py"       — qutebrowser config.bind lines with a # comment
+#   "zsh"           — alias/function/bindkey lines with a # comment
+#   "usage_comment" — a script's header usage block
 #   "static"        — read static_binds inline
+# Any parser also appends the entry's static_binds.
 #
 # Each tool lists its config path (for `gd` jump-to-config).
 
