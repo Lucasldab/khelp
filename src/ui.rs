@@ -119,6 +119,14 @@ fn draw_binds(f: &mut Frame, app: &mut App, area: Rect) {
     let binds = app.filtered_binds();
     let mut last_section = String::new();
     let mut items: Vec<ListItem> = vec![];
+    // Room for the longest key plus a gap, so a long key never runs into its
+    // action; capped so one outlier cannot push every action off screen.
+    let width = binds
+        .iter()
+        .map(|b| b.key.chars().count() + 1)
+        .max()
+        .unwrap_or(0)
+        .clamp(24, 40);
     for b in &binds {
         if b.section != last_section {
             last_section = b.section.clone();
@@ -128,7 +136,10 @@ fn draw_binds(f: &mut Frame, app: &mut App, area: Rect) {
             )])));
         }
         items.push(ListItem::new(Line::from(vec![
-            Span::styled(format!("  {:<24}", b.key), Style::default().fg(c.pink())),
+            Span::styled(
+                format!("  {:<width$}", b.key),
+                Style::default().fg(c.pink()),
+            ),
             Span::styled(b.action.clone(), Style::default().fg(c.fg())),
         ])));
     }

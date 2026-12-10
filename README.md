@@ -65,6 +65,7 @@ whose file is missing or unreadable shows no binds.
 | `tmux_conf` | `tmux.conf` binds that carry a note (`bind -N "note" ...`) |
 | `qute_py` | qutebrowser `config.bind(...)` lines that end in a `# description` |
 | `zsh` | aliases, functions and bindkeys that end in a `# description` |
+| `rmpc_ron` | rmpc `config.ron` keybinds; action names split into words |
 | `usage_comment` | a script's header usage block: `#   name -x   what it does` |
 | `static` | the `static_binds` list in the registry entry itself |
 

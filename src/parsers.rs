@@ -24,6 +24,7 @@ pub fn parse(tool: &Tool) -> Vec<Bind> {
         "tmux_conf" => parse_tmux(&raw, &section),
         "qute_py" => parse_qute(&raw, &section),
         "zsh" => parse_zsh(&raw, &section),
+        "rmpc_ron" => parse_rmpc(&raw),
         "usage_comment" => {
             let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
             parse_usage_comment(&raw, name, &section)
@@ -717,6 +718,59 @@ fn parse_usage_comment(raw: &str, name: &str, section: &str) -> Vec<Bind> {
     out
 }
 
+/// rmpc's `keybinds: ( global: { "q": Quit, ... }, navigation: { ... } )`.
+/// Action names are self-describing, so they are split into words:
+/// `ToggleRepeat` -> "toggle repeat", `SwitchToTab("Queue")` -> "switch to tab Queue".
+fn parse_rmpc(raw: &str) -> Vec<Bind> {
+    let mut out = vec![];
+    let mut inside = false;
+    let mut section = String::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if !inside {
+            inside = t.starts_with("keybinds:");
+            continue;
+        }
+        if t == ")," || t == ")" {
+            break;
+        }
+        if let Some(name) = t.strip_suffix('{').and_then(|n| n.trim().strip_suffix(':')) {
+            section = name.trim().to_string();
+            continue;
+        }
+        let Some(rest) = t.strip_prefix('"') else {
+            continue;
+        };
+        let Some((key, action)) = rest.split_once("\":") else {
+            continue;
+        };
+        let action = action.trim().trim_end_matches(',');
+        out.push(Bind {
+            section: section.clone(),
+            key: key.to_string(),
+            action: rmpc_action(action),
+        });
+    }
+    out
+}
+
+fn rmpc_action(action: &str) -> String {
+    let (name, args) = action.split_once('(').unwrap_or((action, ""));
+    let mut words = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            words.push(' ');
+        }
+        words.extend(c.to_lowercase());
+    }
+    // Only a plain string argument says something a reader needs.
+    let arg = args.trim_end_matches(')');
+    match arg.strip_prefix('"').and_then(|a| a.strip_suffix('"')) {
+        Some(a) => format!("{words} {a}"),
+        None => words,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -840,6 +894,38 @@ function spc() {  # new project
                 ("h", "back 5 s"),
                 ("gg", "seek 0 absolute"),
                 ("]c", "next chapter")
+            ]
+        );
+    }
+
+    #[test]
+    fn rmpc_keybinds() {
+        let ron = r#"(
+    address: "127.0.0.1:6600",
+    keybinds: (
+        global: {
+            "q":          Quit,
+            "1":          SwitchToTab("Queue"),
+            "oP":         Partition(),
+        },
+        navigation: {
+            "<C-s>a":     Save(kind: Modal(all: true, duplicates_strategy: Ask)),
+        },
+    ),
+    search: ( "x": Nope, ),
+)"#;
+        let b = parse_rmpc(ron);
+        let got: Vec<_> = b
+            .iter()
+            .map(|b| (b.section.as_str(), b.key.as_str(), b.action.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("global", "q", "quit"),
+                ("global", "1", "switch to tab Queue"),
+                ("global", "oP", "partition"),
+                ("navigation", "<C-s>a", "save"),
             ]
         );
     }
